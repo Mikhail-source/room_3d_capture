@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>3D Scanner Viewer</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{background:#050505;overflow:hidden;font-family:monospace;color:#0af}
+    canvas{display:block}
+    #ui{position:absolute;top:15px;left:15px;background:rgba(0,0,0,.8);padding:10px;border-radius:5px;border:1px solid #333;pointer-events:none}
+  </style>
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <div id="ui"><div id="status">⏳ Подключение...</div><div id="count">Точек: 0</div></div>
+
+  <script type="module">
+    import*as THREE from'three';
+    import{OrbitControls}from'three/addons/controls/OrbitControls.js';
+
+    const scene=new THREE.Scene();
+    const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,100);
+    camera.position.set(0,0,5);
+    const renderer=new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(innerWidth,innerHeight);
+    document.body.appendChild(renderer.domElement);
+    
+    const controls=new OrbitControls(camera,renderer.domElement);
+    controls.enableDamping=true;
+    
+    // Точки
+    const geo=new THREE.BufferGeometry();
+    const mat=new THREE.PointsMaterial({size:0.02,sizeAttenuation:true,vertexColors:true});
+    const pts=new THREE.Points(geo,mat);
+    scene.add(pts);
+
+    // SSE подключение
+    const es=new EventSource('/events');
+    const statusEl=document.getElementById('status');
+    const countEl=document.getElementById('count');
+
+    es.onopen=()=>statusEl.textContent='📡 Соединено';
+    es.onerror=()=>statusEl.textContent='❌ Ошибка';
+
+    es.onmessage=e=>{
+      try{
+        const d=JSON.parse(e.data);
+        if(!d.count||d.count===0)return;
+
+        // Фильтрация и подготовка данных
+        const p=[], c=[];
+        for(let i=0;i<d.points.length;i++){
+          const pt=d.points[i];
+          if(Array.isArray(pt)&&pt.length===3&&pt.every(Number.isFinite)){
+            p.push(pt[0],pt[1],pt[2]);
+            if(d.colors&&d.colors[i]) c.push(d.colors[i][0],d.colors[i][1],d.colors[i][2]);
+            else c.push(0.2, 0.6, 1.0);
+          }
+        }
+
+        if(p.length<3)return;
+
+        geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+        geo.setAttribute('color',new THREE.Float32BufferAttribute(c,3));
+        geo.attributes.position.needsUpdate=true;
+        
+        // Авто-фокус камеры
+        geo.computeBoundingSphere();
+        if(geo.boundingSphere){
+          controls.target.copy(geo.boundingSphere.center);
+          const r=geo.boundingSphere.radius||1;
+          camera.position.set(0,0,r*3);
+          controls.update();
+        }
+
+        countEl.textContent=`Точек: ${p.length/3|0}`;
+      }catch(err){console.error(err)}
+    };
+
+    window.addEventListener('resize',()=>{
+      camera.aspect=innerWidth/innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth,innerHeight);
+    });
+
+    function animate(){
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene,camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
